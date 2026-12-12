@@ -245,3 +245,43 @@ describe TuyaMatter::Bridge do
     updated.try &.shutdown!
   end
 end
+
+describe "TuyaMatter versions" do
+  it "reports the shard version as SoftwareVersion" do
+    TuyaMatter::VERSION.should eq(YAML.parse(File.read(File.join(__DIR__, "../shard.yml")))["version"].as_s)
+    bridge = bridge_for(config_for)
+    bridge.software_version_string.should eq(TuyaMatter::VERSION)
+    major, minor, patch = TuyaMatter::VERSION.split('.').map(&.to_u32)
+    bridge.software_version.should eq(major * 1_000_000 + minor * 1000 + patch)
+  ensure
+    bridge.try &.shutdown!
+  end
+
+  it "bumps ConfigurationVersion when the endpoints change between runs" do
+    storage = Matter::Storage::Memory.new
+    first = switch_entry("First", 6668)
+    second = switch_entry("Second", 6668)
+
+    bridge = bridge_for(config_for(first), storage)
+    bridge.record_structure.should be_false # a new bridge, nothing cached yet
+    initial = bridge.basic_info.configuration_version
+    bridge.shutdown!
+
+    bridge = bridge_for(config_for(first), storage)
+    bridge.record_structure.should be_false
+    bridge.basic_info.configuration_version.should eq(initial)
+    bridge.shutdown!
+
+    bridge = bridge_for(config_for(first, second), storage)
+    bridge.record_structure.should be_true
+    bridge.basic_info.configuration_version.should eq(initial + 1)
+    bridge.shutdown!
+
+    # the bumped version persists
+    bridge = bridge_for(config_for(first, second), storage)
+    bridge.record_structure.should be_false
+    bridge.basic_info.configuration_version.should eq(initial + 1)
+  ensure
+    bridge.try &.shutdown!
+  end
+end

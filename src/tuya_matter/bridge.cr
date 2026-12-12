@@ -3,6 +3,10 @@ module TuyaMatter
     AGGREGATOR_ENDPOINT = 1_u16
     DEFAULT_POLL        = 30.seconds
 
+    # Bump when a release changes the power switch template's device types,
+    # clusters, features or fixed attributes, so controllers read the bridge again
+    STRUCTURE_REVISION = 1
+
     private alias Info = Matter::Cluster::BridgedDeviceBasicInformation
     private record Identity, discriminator : UInt16, pin : UInt32, unique_id : String
 
@@ -19,6 +23,7 @@ module TuyaMatter
     end
 
     @identity : Identity
+    @bridge_storage : Matter::Storage::Backend
     @switches = {} of PowerSwitch => SwitchConfig
     @stop_polling = Channel(Nil).new
     @poll_workers = [] of Channel(Nil)
@@ -28,6 +33,7 @@ module TuyaMatter
                    *, port : Int32 = DEFAULT_PORT, ip_addresses : Array(Socket::IPAddress)? = nil,
                    @poll_interval : Time::Span = DEFAULT_POLL)
       storage.open
+      @bridge_storage = storage
       @identity = load_identity(storage)
       super(storage, ip_addresses: ip_addresses, port: port)
       configure_switches(config.power_switches)
@@ -47,6 +53,14 @@ module TuyaMatter
 
     def product_id : UInt16
       0xE002_u16
+    end
+
+    def software_version : UInt32
+      SOFTWARE_VERSION
+    end
+
+    def software_version_string : String
+      VERSION
     end
 
     def discriminator : UInt16
@@ -85,7 +99,24 @@ module TuyaMatter
       STDOUT.flush
     end
 
+    # Bumps ConfigurationVersion when the endpoints or their structure differ from
+    # the last run. They're rebuilt from the configuration before the bridge
+    # starts, when the library doesn't count changes itself. Returns true when it
+    # bumped, a new bridge has nothing for controllers to read again.
+    def record_structure : Bool
+      fingerprint = "#{STRUCTURE_REVISION}:#{endpoint_ids.sort.join(',')}"
+      stored = @bridge_storage.read("tuya_matter", "structure").try { |record| record["fingerprint"]?.as?(String) }
+      return false if stored == fingerprint
+
+      basic_info.increase_configuration_version if stored
+      @bridge_storage.write("tuya_matter", "structure", Matter::Storage::Document{"fingerprint" => fingerprint})
+      !stored.nil?
+    end
+
     protected def on_started : Nil
+      if record_structure
+        Log.info { "Bridge structure changed, ConfigurationVersion is now #{basic_info.configuration_version}" }
+      end
       versions = {} of Tuple(String, String) => Tuya::Version
       discovery_done = discover_versions(versions) if @switches.values.any?(&.version.nil?)
 
