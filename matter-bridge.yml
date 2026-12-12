@@ -1,0 +1,15 @@
+# Describes the bridge to matter-manager, https://github.com/Crystal-Matter/matter-manager
+name: tuya-matter
+title: Tuya smart plugs
+description: Tuya and Smart Life plugs and switches, controlled over the local Tuya protocol
+image: stakach/tuya-matter:latest
+compose: docker-compose.yml
+service: tuya-matter
+config:
+  file: config.yaml
+  example: config.example.yaml
+  schema: config.schema.json
+storage: matter-data
+matter:
+  port_env: MATTER_PORT
+  default_port: 5540
