@@ -4,6 +4,8 @@ class TuyaFixture
   property? on : Bool = false
   property? reject_commands : Bool = false
   property? omit_power_datapoint : Bool = false
+  # How long to wait before answering a status query
+  property status_delay : Time::Span = Time::Span.zero
   getter connections = 0
   getter writes = [] of Bool
 
@@ -57,6 +59,7 @@ class TuyaFixture
       case request.command
       when 10
         return unless request.payload[0]? == '{'.ord
+        sleep @status_delay unless @status_delay.zero?
 
         payload = if @omit_power_datapoint
                     %({"dps":{"5":25}}).to_slice

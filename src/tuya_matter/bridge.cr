@@ -152,7 +152,7 @@ module TuyaMatter
     private def bind_switch(endpoint : Matter::Endpoint, info : Info, entry : SwitchConfig) : Nil
       info.node_label = entry.label
       switch = endpoint.get_cluster!(PowerSwitch)
-      switch.attach(entry, info)
+      switch.attach(entry, info, self)
       @switches[switch] = entry
     end
 

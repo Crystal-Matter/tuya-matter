@@ -181,6 +181,41 @@ describe TuyaMatter::Bridge do
     strict.try &.close
   end
 
+  it "answers a power command while a status poll is in progress" do
+    fixture = TuyaFixture.new
+    bridge = bridge_for(config_for(switch_entry("Kettle", fixture.port).merge({version: "3.1"})))
+    power = bridge.node.endpoint!(2_u16).get_cluster!(TuyaMatter::PowerSwitch)
+    power.refresh
+
+    # The poll holds the switch while it waits for the device. Matter runs
+    # commands under its protocol lock, which reporting a changed state needs.
+    fixture.on = true
+    fixture.status_delay = 200.milliseconds
+    polled = Channel(Nil).new
+    commanded = Channel(Status).new
+    spawn do
+      power.refresh
+      polled.send(nil)
+    end
+    Fiber.yield
+    spawn { commanded.send(bridge.with_protocol_lock { power.invoke_command(0_u32) }) }
+
+    2.times do
+      select
+      when polled.receive
+      when status = commanded.receive
+        status.should eq(Status.success)
+      when timeout(5.seconds)
+        fail "the poll and the power command deadlocked"
+      end
+    end
+    fixture.on?.should be_false
+    power.on_off?.should be_false
+  ensure
+    bridge.try &.shutdown!
+    fixture.try &.close
+  end
+
   it "persists commissioning identity and endpoint numbers across config edits" do
     storage = Matter::Storage::Memory.new
     first = switch_entry("First", 6668)

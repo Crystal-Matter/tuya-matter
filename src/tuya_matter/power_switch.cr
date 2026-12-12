@@ -1,5 +1,10 @@
 module TuyaMatter
   # Commands are acknowledged to Matter after the Tuya device acknowledges them.
+  #
+  # Matter runs commands under its protocol lock, and reporting a state change
+  # takes that lock too. A status poll therefore waits for the device while
+  # holding only the switch, then reports under the protocol lock, so the two
+  # are never held in the opposite order to a command.
   class PowerSwitch < Matter::Cluster::OnOff
     private alias Status = Matter::InteractionModel::Status
     private alias Info = Matter::Cluster::BridgedDeviceBasicInformation
@@ -11,11 +16,16 @@ module TuyaMatter
     @client : Tuya::Client?
     @info : Info?
     @last_write_failure : String?
+    @device : Matter::Device?
     @operations = Mutex.new
+    # Counts power commands, so a poll that read the device before a command
+    # doesn't report the state the command replaced
+    @commands = 0_u64
 
-    def attach(config : SwitchConfig, info : Info) : Nil
+    def attach(config : SwitchConfig, info : Info, device : Matter::Device) : Nil
       @config = config
       @info = info
+      @device = device
       @client = config.version_override.try { |version| config.client(version) }
       info.reachable = false
       Log.info { "Configured Tuya switch #{switch_description}" }
@@ -35,19 +45,12 @@ module TuyaMatter
 
     # Publish the device's physical state without issuing a control command.
     def refresh(announced_version : Tuya::Version? = nil) : Nil
-      @operations.synchronize do
-        if client = @client
-          report(read_power(client))
-        elsif config = @config
-          detect_protocol(config, announced_version)
-        end
-      rescue error : Tuya::Error | KeyError | IO::Error
-        if error.is_a?(Tuya::ProtocolError) && @config.try(&.version).nil?
-          @client = nil
-        end
-        Log.debug { "Tuya switch #{switch_description} status poll failed. #{failure_message(error)}" }
-      ensure
-        close_connection(client)
+      commands, state = @operations.synchronize { {@commands, poll(announced_version)} }
+      return if state.nil?
+      return unless device = @device
+
+      device.with_protocol_lock do
+        report(state) if commands == @commands
       end
     end
 
@@ -59,7 +62,24 @@ module TuyaMatter
       end
     end
 
-    private def detect_protocol(config : SwitchConfig, announced_version : Tuya::Version?) : Nil
+    # Reads the power state, detecting the protocol version first when needed
+    private def poll(announced_version : Tuya::Version?) : Bool?
+      if client = @client
+        read_power(client)
+      elsif config = @config
+        detect_protocol(config, announced_version)
+      end
+    rescue error : Tuya::Error | KeyError | IO::Error
+      if error.is_a?(Tuya::ProtocolError) && @config.try(&.version).nil?
+        @client = nil
+      end
+      Log.debug { "Tuya switch #{switch_description} status poll failed. #{failure_message(error)}" }
+      nil
+    ensure
+      close_connection(client)
+    end
+
+    private def detect_protocol(config : SwitchConfig, announced_version : Tuya::Version?) : Bool
       candidates = Tuya::Version.values.reverse!
       if announced_version
         candidates.delete(announced_version)
@@ -73,8 +93,7 @@ module TuyaMatter
 
         @client = config.client(version)
         Log.info { "Detected Tuya #{version} for switch #{switch_description}" }
-        report(state)
-        return
+        return state
       end
 
       details = failures.map { |reason, versions| "#{reason} (Tuya #{versions.join(", ")})" }.join(" | ")
@@ -108,6 +127,7 @@ module TuyaMatter
 
         value = desired.nil? ? !read_power(client) : desired
         client.on = value
+        @commands += 1
         report(value)
         Status.success
       rescue error : Tuya::Error | KeyError | IO::Error
