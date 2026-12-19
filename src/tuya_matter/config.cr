@@ -10,16 +10,22 @@ module TuyaMatter
     getter port : Int32 = Tuya::Client::DEFAULT_PORT
     getter datapoint : Int32 = 1
     getter? assume_off_when_missing : Bool = true
-    getter query_datapoints : Array(Int32)?
 
+    @query_datapoints : Array(Int32)?
     @key : String
+
+    # An empty list means the same as leaving the setting out, which is what a
+    # form saves for a list nobody filled in.
+    def query_datapoints : Array(Int32)?
+      @query_datapoints.try { |ids| ids unless ids.empty? }
+    end
 
     def version_override : Tuya::Version?
       @version.try { |version| Tuya::Version.parse(version) }
     end
 
     def client(version : Tuya::Version, *, timeout : Time::Span = 5.seconds) : Tuya::Client
-      query = @query_datapoints || ([1, @datapoint].uniq if version.v32?)
+      query = query_datapoints || ([1, @datapoint].uniq if version.v32?)
       Tuya::Client.new(@ip, @device_id, @key, version: version, port: @port, timeout: timeout,
         on_datapoint: @datapoint, query_datapoints: query)
     end
@@ -44,7 +50,7 @@ module TuyaMatter
       end
 
       validate_version(path)
-      if (ids = @query_datapoints) && (!ids.includes?(@datapoint) || ids.any? { |id| !(1..255).includes?(id) })
+      if (ids = query_datapoints) && (!ids.includes?(@datapoint) || ids.any? { |id| !(1..255).includes?(id) })
         raise ArgumentError.new("#{path}.query_datapoints must contain the switch datapoint and only IDs between 1 and 255")
       end
     end

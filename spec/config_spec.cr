@@ -17,6 +17,19 @@ describe TuyaMatter::Config do
     config.power_switches[1].label.should eq("Desk")
   end
 
+  it "treats an empty query datapoint list as left out" do
+    config = TuyaMatter::Config.parse(<<-YAML)
+      power_switch:
+        - {ip: "192.0.2.1", device_id: "first", key: "0123456789abcdef", query_datapoints: []}
+      YAML
+    listed = TuyaMatter::Config.parse(<<-YAML)
+      power_switch:
+        - {ip: "192.0.2.1", device_id: "first", key: "0123456789abcdef"}
+      YAML
+    config.power_switches[0].query_datapoints.should be_nil
+    config.power_switches[0].query_datapoints.should eq(listed.power_switches[0].query_datapoints)
+  end
+
   it "rejects duplicate identities" do
     expect_raises(ArgumentError, /already configured/) do
       TuyaMatter::Config.parse(<<-YAML)
