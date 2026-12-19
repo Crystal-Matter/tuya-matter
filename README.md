@@ -77,7 +77,12 @@ Stop the bridge before backing up `matter-data/`. Copy that directory and `confi
 
 ### Publish the Docker image
 
-Sign in to Docker Hub with access to `stakach/tuya-matter`, then run the publish script.
+CI publishes the image after every push to `main` that passes the checks. It needs two settings in the GitHub repository, and skips publishing until the variable is set:
+
+- a `DOCKERHUB_USERNAME` variable, the Docker Hub account that owns `stakach/tuya-matter`
+- a `DOCKERHUB_TOKEN` secret, a Docker Hub access token for that account with read and write access
+
+To publish by hand, sign in to Docker Hub with access to `stakach/tuya-matter`, then run the publish script.
 
 ```sh
 docker login
