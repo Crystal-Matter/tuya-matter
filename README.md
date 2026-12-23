@@ -1,6 +1,6 @@
 # Tuya Matter
 
-Bridge Tuya LAN power switches to a Matter controller. The bridge exposes each switch as an On/Off Plug-in Unit. It forwards On, Off, and Toggle commands, polls each switch every 30 seconds, and reports unreachable devices independently. [Tuya client](https://github.com/stakach/tuya-client) · [Crystal Matter](https://github.com/Crystal-Matter/matter)
+Bridge Tuya LAN power switches and pool heat pumps to a Matter controller. The bridge exposes each switch as an On/Off Plug-in Unit and each heat pump as a Thermostat. It forwards commands, polls each device every 30 seconds, and reports unreachable devices independently. [Tuya client](https://github.com/stakach/tuya-client) · [Crystal Matter](https://github.com/Crystal-Matter/matter)
 
 ## Configuration
 
@@ -31,17 +31,39 @@ power_switch:
 | `assume_off_when_missing` | `true` | Report Off when a successful status reply omits the power datapoint |
 | `query_datapoints` | Device default | IDs to query for devices that use the device22 query format. Include the power datapoint. |
 
+### Pool heat pumps
+
+Madimack InverELITE V4 heat pumps, and rebadged units with the Tuya model `f6ry00`, go under `pool_heat_pump`. They take the same `ip`, `device_id`, `key`, `name`, `version` and `port` settings as a switch.
+
+```yaml
+pool_heat_pump:
+  - ip: "192.0.2.12"
+    device_id: "heat-pump-device-id"
+    key: "0123456789abcdef"
+    name: "Pool"
+```
+
+V4 owners report that the local key is only available after pairing the heat pump with the **Tuya Smart** or **Smart Life** app, not the manufacturer's own app.
+
+The thermostat shows the temperature of the water flowing in from the pool. It offers Off, Heat and Cool. Setpoints are rounded to whole degrees and have to be within the limits the heat pump reports.
+
+- The heat pump keeps a setpoint for each mode, and only the one for its current mode can be changed. After a mode change the bridge reads the new setpoint and limits.
+- The heat pump's own auto mode is shown as Heat. Matter's auto mode needs separate heating and cooling setpoints, which the heat pump doesn't have.
+- Fault codes are written to the log. The work mode (Perfect, Boost, Silence or Power) isn't available over Matter.
+
+### Protocol detection
+
 The bridge detects each device’s Tuya version using LAN announcements and a status query. Devices that are offline are retried in the background. Restart the bridge after editing the config.
 
 Set `assume_off_when_missing: false` to treat a status reply that omits the power datapoint as a failed poll. The bridge always uses an explicit power value when the device reports one.
 
 ### Matter endpoints and connectivity
 
-Endpoint 0 is the Matter root and endpoint 1 is the bridge aggregator. On a fresh setup, the first two switches use endpoints 2 and 3. The bridge keeps assigned endpoint numbers in Matter state across restarts and identifies each switch by name and address in its logs.
+Endpoint 0 is the Matter root and endpoint 1 is the bridge aggregator. On a fresh setup, the first two devices use endpoints 2 and 3, with switches before heat pumps. The bridge keeps assigned endpoint numbers in Matter state across restarts and identifies each device by name and address in its logs.
 
-A switch becomes reachable after its first successful status poll or power command. After that, a failed power command marks it unreachable. Failed status polls are logged at debug level and leave the last reported state in place. A successful poll or power command restores reachability.
+A device becomes reachable after its first successful status poll or command. After that, a failed command marks it unreachable. Failed status polls are logged at debug level and leave the last reported state in place. A successful poll or command restores reachability.
 
-The bridge opens a fresh TCP connection for each poll or power command and closes it afterward. Some Tuya devices accept only one local TCP client at a time. If a device resets connections, close other apps or integrations using it before retrying. [TinyTuya troubleshooting](https://github.com/jasonacox/tinytuya#troubleshooting)
+The bridge opens a fresh TCP connection for each poll or command and closes it afterward. Some Tuya devices accept only one local TCP client at a time. If a device resets connections, close other apps or integrations using it before retrying. [TinyTuya troubleshooting](https://github.com/jasonacox/tinytuya#troubleshooting)
 
 ## Docker Compose
 

@@ -46,7 +46,7 @@ shards:
 
   tuya_client:
     git: https://github.com/stakach/tuya-client.git
-    version: 0.1.0+git.commit.fedbfd0e6e5f994342523e357641efff12bd0942
+    version: 0.2.0+git.commit.b560f96af5172ad29e874bc8e22223da6a03ea04
 
   verhoeff:
     git: https://github.com/crystal-matter/verhoeff.git

@@ -1,5 +1,5 @@
 name: tuya-matter
-version: 0.2.0
+version: 0.3.0
 crystal: ">= 1.22.0"
 license: MIT
 
@@ -9,7 +9,7 @@ dependencies:
     branch: develop
   tuya_client:
     github: stakach/tuya-client
-    branch: main
+    branch: pool-heat-pump
 
 development_dependencies:
   ameba:

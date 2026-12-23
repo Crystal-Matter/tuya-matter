@@ -3,7 +3,7 @@ module TuyaMatter
     AGGREGATOR_ENDPOINT = 1_u16
     DEFAULT_POLL        = 30.seconds
 
-    # Bump when a release changes the power switch template's device types,
+    # Bump when a release changes an existing endpoint template's device types,
     # clusters, features or fixed attributes, so controllers read the bridge again
     STRUCTURE_REVISION = 1
 
@@ -22,9 +22,29 @@ module TuyaMatter
         unique_id: unique_id, reachable: false
     end
 
+    endpoint_template :pool_heat_pump,
+      device_type: [Matter::DeviceType::THERMOSTAT, Matter::DeviceType::BRIDGED_NODE],
+      parameters: {name: String, unique_id: String} do
+      cluster PoolHeatPump,
+        occupied_heating_setpoint: 2800_i16,
+        occupied_cooling_setpoint: 2800_i16,
+        abs_min_heat_setpoint_limit: PoolHeatPump::MIN_SETPOINT,
+        abs_max_heat_setpoint_limit: PoolHeatPump::MAX_SETPOINT,
+        abs_min_cool_setpoint_limit: PoolHeatPump::MIN_SETPOINT,
+        abs_max_cool_setpoint_limit: PoolHeatPump::MAX_SETPOINT,
+        min_heat_setpoint_limit: PoolHeatPump::MIN_SETPOINT,
+        max_heat_setpoint_limit: PoolHeatPump::MAX_SETPOINT,
+        min_cool_setpoint_limit: PoolHeatPump::MIN_SETPOINT,
+        max_cool_setpoint_limit: PoolHeatPump::MAX_SETPOINT
+      cluster Matter::Cluster::Identify
+      cluster Matter::Cluster::Groups
+      cluster Info, product_name: "Tuya Pool Heat Pump", node_label: name,
+        unique_id: unique_id, reachable: false
+    end
+
     @identity : Identity
     @bridge_storage : Matter::Storage::Backend
-    @switches = {} of PowerSwitch => SwitchConfig
+    @accessories = {} of Accessory => DeviceConfig
     @stop_polling = Channel(Nil).new
     @poll_workers = [] of Channel(Nil)
     @shutdown_started = Atomic(Bool).new(false)
@@ -36,7 +56,7 @@ module TuyaMatter
       @bridge_storage = storage
       @identity = load_identity(storage)
       super(storage, ip_addresses: ip_addresses, port: port)
-      configure_switches(config.power_switches)
+      configure_accessories(config.devices)
     end
 
     def device_name : String
@@ -85,7 +105,7 @@ module TuyaMatter
       begin
         @stop_polling.close
         @poll_workers.each(&.receive?)
-        @switches.each_key(&.disconnect)
+        @accessories.each_key(&.disconnect)
       ensure
         super
       end
@@ -104,7 +124,12 @@ module TuyaMatter
     # starts, when the library doesn't count changes itself. Returns true when it
     # bumped, a new bridge has nothing for controllers to read again.
     def record_structure : Bool
-      fingerprint = "#{STRUCTURE_REVISION}:#{endpoint_ids.sort.join(',')}"
+      # A device configured as another kind can get the endpoint number it had.
+      # Switches are left unmarked to match what earlier releases stored.
+      endpoints = endpoint_ids.sort.map do |id|
+        node.endpoint!(id).get_cluster(PoolHeatPump) ? "#{id}:pool_heat_pump" : id.to_s
+      end
+      fingerprint = "#{STRUCTURE_REVISION}:#{endpoints.join(',')}"
       stored = @bridge_storage.read("tuya_matter", "structure").try { |record| record["fingerprint"]?.as?(String) }
       return false if stored == fingerprint
 
@@ -118,14 +143,14 @@ module TuyaMatter
         Log.info { "Bridge structure changed, ConfigurationVersion is now #{basic_info.configuration_version}" }
       end
       versions = {} of Tuple(String, String) => Tuya::Version
-      discovery_done = discover_versions(versions) if @switches.values.any?(&.version.nil?)
+      discovery_done = discover_versions(versions) if @accessories.values.any?(&.version.nil?)
 
-      @switches.each do |switch, config|
+      @accessories.each do |accessory, config|
         done = Channel(Nil).new
         @poll_workers << done
         spawn do
           discovery_done.try(&.receive?) if config.version.nil?
-          poll(switch, versions[{config.device_id, config.ip}]?)
+          poll(accessory, versions[{config.device_id, config.ip}]?)
         ensure
           done.close
         end
@@ -147,9 +172,9 @@ module TuyaMatter
       done
     end
 
-    private def poll(switch : PowerSwitch, announced_version : Tuya::Version?) : Nil
+    private def poll(accessory : Accessory, announced_version : Tuya::Version?) : Nil
       until @stop_polling.closed?
-        switch.refresh(announced_version)
+        accessory.refresh(announced_version)
         select
         when @stop_polling.receive?
           break
@@ -160,31 +185,45 @@ module TuyaMatter
 
     # The library restores endpoint templates from storage. Rebind them by
     # device identity so edits to the order of the config keep endpoint IDs.
-    private def configure_switches(configs : Array(SwitchConfig)) : Nil
+    private def configure_accessories(configs : Array(DeviceConfig)) : Nil
       configured = configs.to_h { |entry| {entry.unique_id, entry} }
       endpoint_ids.each do |id|
         endpoint = node.endpoint!(id)
         next unless info = endpoint.get_cluster(Info)
 
-        if entry = configured.delete(info.unique_id)
-          bind_switch(endpoint, info, entry)
+        entry = configured[info.unique_id]?
+        if entry && bind_accessory(endpoint, info, entry)
+          configured.delete(info.unique_id)
         else
+          # No longer configured, or configured as another kind of device
           remove_endpoint(id, notify_subscribers: false)
         end
       end
 
       configured.each_value do |entry|
-        endpoint = add_endpoint(:power_switch, parent_endpoint: AGGREGATOR_ENDPOINT,
+        template = entry.is_a?(HeatPumpConfig) ? :pool_heat_pump : :power_switch
+        endpoint = add_endpoint(template, parent_endpoint: AGGREGATOR_ENDPOINT,
           name: entry.label, unique_id: entry.unique_id)
-        bind_switch(endpoint, endpoint.get_cluster!(Info), entry)
+        bind_accessory(endpoint, endpoint.get_cluster!(Info), entry)
       end
     end
 
-    private def bind_switch(endpoint : Matter::Endpoint, info : Info, entry : SwitchConfig) : Nil
+    # Returns false when the endpoint is for another kind of device
+    private def bind_accessory(endpoint : Matter::Endpoint, info : Info, entry : DeviceConfig) : Bool
+      case entry
+      when SwitchConfig
+        return false unless switch = endpoint.get_cluster(PowerSwitch)
+        switch.attach(entry, info, self)
+        @accessories[switch] = entry
+      when HeatPumpConfig
+        return false unless heat_pump = endpoint.get_cluster(PoolHeatPump)
+        heat_pump.attach(entry, info, self)
+        @accessories[heat_pump] = entry
+      else
+        return false
+      end
       info.node_label = entry.label
-      switch = endpoint.get_cluster!(PowerSwitch)
-      switch.attach(entry, info, self)
-      @switches[switch] = entry
+      true
     end
 
     private def load_identity(storage : Matter::Storage::Backend) : Identity
