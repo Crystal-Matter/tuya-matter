@@ -5,7 +5,10 @@ require "matter"
 require "tuya_client"
 
 require "./tuya_matter/config"
+require "./tuya_matter/device_connection"
+require "./tuya_matter/accessory"
 require "./tuya_matter/power_switch"
+require "./tuya_matter/pool_heat_pump"
 require "./tuya_matter/bridge"
 
 module TuyaMatter
